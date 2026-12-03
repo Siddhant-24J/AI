@@ -1,0 +1,635 @@
+/*
+ * CSP-based Student Project Allocation
+ * ------------------------------------
+ * Variables   : Projects (one variable per project)
+ * Domains     : All student groups (subsets of students, stored as bitmasks)
+ *               of the required team size whose combined skills cover the
+ *               project's required skills.
+ * Constraints : 1) Every project gets all of its required skills
+ *                  (enforced while building the domains).
+ *               2) No student is in more than one project
+ *                  (groups of different projects must be disjoint).
+ * Solver      : Backtracking search with
+ *                  - MRV heuristic (pick project with fewest legal groups)
+ *                  - Forward checking (fail early if any project has an
+ *                    empty domain after an assignment).
+ *
+ * Compile : gcc -O2 -o project_allocation project_allocation_csp.c
+ * Run     : ./project_allocation
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#define MAX_STUDENTS 20
+#define MAX_PROJECTS 10
+#define NUM_SKILLS   7
+
+static const char *SKILL_NAMES[NUM_SKILLS] = {
+    "C", "Python", "Web", "Database", "ML", "Networking", "UI"
+};
+
+/* ---------------- Problem data ---------------- */
+
+typedef struct {
+    const char *name;
+    unsigned    skills;          /* bitmask of skills the student has */
+} Student;
+
+typedef struct {
+    const char *name;
+    unsigned    required;        /* bitmask of skills the project needs */
+    int         teamSize;        /* exact number of students            */
+    unsigned   *domain;          /* eligible groups (student bitmasks)  */
+    int         domainSize;
+} Project;
+
+#define SK(x) (1u << (x))
+enum { C_, PY, WEB, DB, ML, NET, UI };
+
+static Student students[MAX_STUDENTS] = {
+    {"Aarav",  SK(C_)  | SK(NET)},
+    {"Diya",   SK(PY)  | SK(ML)},
+    {"Rohan",  SK(WEB) | SK(UI)},
+    {"Meera",  SK(DB)  | SK(PY)},
+    {"Kabir",  SK(C_)  | SK(DB)},
+    {"Ananya", SK(ML)  | SK(PY)},
+    {"Vivaan", SK(WEB) | SK(DB)},
+    {"Ishita", SK(UI)  | SK(WEB)},
+    {"Arjun",  SK(NET) | SK(C_)},
+    {"Sara",   SK(ML)  | SK(DB)}
+};
+static int numStudents = 10;
+
+static Project projects[MAX_PROJECTS] = {
+    {"AI Chatbot",         SK(PY)  | SK(ML)  | SK(WEB), 3, NULL, 0},
+    {"Web Portal",         SK(WEB) | SK(DB)  | SK(UI),  3, NULL, 0},
+    {"Network Monitor",    SK(C_)  | SK(NET),           2, NULL, 0},
+    {"Data Analytics",     SK(DB)  | SK(ML),            2, NULL, 0}
+};
+static int numProjects = 4;
+
+/* ---------------- CSP state ---------------- */
+
+static int      assigned[MAX_PROJECTS];       /* 1 if project has a group   */
+static unsigned chosen[MAX_PROJECTS];         /* group chosen for project   */
+static long     nodesExplored = 0;
+static long     backtracks    = 0;
+
+static int popcount(unsigned x)
+{
+    int c = 0;
+    while (x) { c += x & 1u; x >>= 1; }
+    return c;
+}
+
+static unsigned skillsOfGroup(unsigned group)
+{
+    unsigned s = 0;
+    for (int i = 0; i < numStudents; i++)
+        if (group & (1u << i)) s |= students[i].skills;
+    return s;
+}
+
+/* Build the domain of each project: all groups of exact size that cover
+ * the required skills. */
+static void buildDomains(void)
+{
+    unsigned total = 1u << numStudents;
+    for (int p = 0; p < numProjects; p++) {
+        Project *pr = &projects[p];
+        int cap = 64;
+        pr->domain = (unsigned *)malloc(cap * sizeof(unsigned));
+        pr->domainSize = 0;
+        for (unsigned g = 1; g < total; g++) {
+            if (popcount(g) != pr->teamSize) continue;
+            if ((skillsOfGroup(g) & pr->required) != pr->required) continue;
+            if (pr->domainSize == cap) {
+                cap *= 2;
+                pr->domain = (unsigned *)realloc(pr->domain, cap * sizeof(unsigned));
+            }
+            pr->domain[pr->domainSize++] = g;
+        }
+    }
+}
+
+/* Number of groups in project p's domain still legal given used students. */
+static int legalCount(int p, unsigned used)
+{
+    int n = 0;
+    for (int i = 0; i < projects[p].domainSize; i++)
+        if ((projects[p].domain[i] & used) == 0) n++;
+    return n;
+}
+
+/* Backtracking search with MRV + forward checking. */
+static int solve(int doneCount, unsigned used)
+{
+    nodesExplored++;
+    if (doneCount == numProjects) return 1;
+
+    /* MRV: choose unassigned project with the smallest remaining domain */
+    int best = -1, bestCount = 1 << 30;
+    for (int p = 0; p < numProjects; p++) {
+        if (assigned[p]) continue;
+        int c = legalCount(p, used);
+        if (c < bestCount) { bestCount = c; best = p; }
+    }
+    if (bestCount == 0) { backtracks++; return 0; }
+
+    for (int i = 0; i < projects[best].domainSize; i++) {
+        unsigned g = projects[best].domain[i];
+        if (g & used) continue;                  /* disjointness constraint */
+
+        unsigned newUsed = used | g;
+
+        /* Forward checking: every other unassigned project must still
+         * have at least one legal group. */
+        int ok = 1;
+        for (int q = 0; q < numProjects && ok; q++) {
+            if (assigned[q] || q == best) continue;
+            if (legalCount(q, newUsed) == 0) ok = 0;
+        }
+        if (!ok) continue;
+
+        assigned[best] = 1;
+        chosen[best]   = g;
+        if (solve(doneCount + 1, newUsed)) return 1;
+        assigned[best] = 0;
+        backtracks++;
+    }
+    return 0;
+}
+
+/* ---------------- Output helpers ---------------- */
+
+static void printSkills(unsigned mask)
+{
+    int first = 1;
+    for (int s = 0; s < NUM_SKILLS; s++)
+        if (mask & (1u << s)) {
+            printf("%s%s", first ? "" : ", ", SKILL_NAMES[s]);
+            first = 0;
+        }
+    if (first) printf("-");
+}
+
+static void printProblem(void)
+{
+    printf("==================== PROBLEM ====================\n");
+    printf("Students (%d):\n", numStudents);
+    for (int i = 0; i < numStudents; i++) {
+        printf("  S%-2d %-8s : ", i, students[i].name);
+        printSkills(students[i].skills);
+        printf("\n");
+    }
+    printf("\nProjects (%d)  [Variables]:\n", numProjects);
+    for (int p = 0; p < numProjects; p++) {
+        printf("  P%d %-16s team size %d, requires: ", p, projects[p].name,
+               projects[p].teamSize);
+        printSkills(projects[p].required);
+        printf("\n      domain size (eligible groups) = %d\n", projects[p].domainSize);
+    }
+    printf("\n");
+}
+
+/* Independent verification of the final answer. */
+static int verify(void)
+{
+    unsigned seen = 0;
+    for (int p = 0; p < numProjects; p++) {
+        if (!assigned[p]) return 0;
+        if (popcount(chosen[p]) != projects[p].teamSize) return 0;
+        if ((skillsOfGroup(chosen[p]) & projects[p].required) != projects[p].required)
+            return 0;
+        if (seen & chosen[p]) return 0;           /* student reused */
+        seen |= chosen[p];
+    }
+    return 1;
+}
+
+static void printSolution(void)
+{
+    printf("================== ALLOCATION ===================\n");
+    unsigned usedAll = 0;
+    for (int p = 0; p < numProjects; p++) {
+        printf("Project P%d: %s\n", p, projects[p].name);
+        printf("  Required skills : ");
+        printSkills(projects[p].required);
+        printf("\n  Team            : ");
+        int first = 1;
+        for (int i = 0; i < numStudents; i++)
+            if (chosen[p] & (1u << i)) {
+                printf("%s%s", first ? "" : ", ", students[i].name);
+                first = 0;
+            }
+        printf("\n  Team skills     : ");
+        printSkills(skillsOfGroup(chosen[p]));
+        printf("\n\n");
+        usedAll |= chosen[p];
+    }
+    printf("Unassigned students: ");
+    int any = 0;
+    for (int i = 0; i < numStudents; i++)
+        if (!(usedAll & (1u << i))) {
+            printf("%s%s", any ? ", " : "", students[i].name);
+            any = 1;
+        }
+    if (!any) printf("none");
+    printf("\n\n");
+}
+
+int main(void)
+{
+    buildDomains();
+    printProblem();
+
+    for (int p = 0; p < numProjects; p++)
+        if (projects[p].domainSize == 0) {
+            printf("No valid allocation: project '%s' has an empty domain.\n",
+                   projects[p].name);
+            return 1;
+        }
+
+    if (solve(0, 0u)) {
+        printSolution();
+        printf("Verification : %s\n", verify() ? "PASSED (all skills covered, no student reused)"
+                                                : "FAILED");
+        printf("Search stats : %ld nodes explored, %ld backtracks\n",
+               nodesExplored, backtracks);
+    } else {
+        printf("No valid allocation exists for the given constraints.\n");
+    }
+
+    for (int p = 0; p < numProjects; p++) free(projects[p].domain);
+    return 0;
+}
+
+
+
+
+/*
+ * CSP-based Student Project Allocation  (USER INPUT VERSION)
+ * ----------------------------------------------------------
+ * Variables   : Projects
+ * Domains     : All student groups (bitmasks) of the required team size whose
+ *               combined skills cover the project's required skills.
+ * Constraints : 1) Every project receives all of its required skills.
+ *               2) No student is assigned to more than one project
+ *                  (groups chosen for different projects are disjoint).
+ * Solver      : Backtracking + MRV (smallest domain first) + forward checking.
+ *
+ * Compile : gcc -O2 -Wall -o project_allocation project_allocation_input.c
+ * Run     : ./project_allocation
+ *
+ * NOTE: names (students, projects, skills) must be a single word, no spaces
+ *       (use underscore, e.g. Web_Portal).
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+#define MAX_STUDENTS 30
+#define MAX_PROJECTS 15
+#define MAX_SKILLS   32
+#define NAME_LEN     50
+
+typedef struct {
+    char     name[NAME_LEN];
+    unsigned skills;            /* bitmask of skills the student has */
+} Student;
+
+typedef struct {
+    char      name[NAME_LEN];
+    unsigned  required;         /* bitmask of required skills        */
+    int       teamSize;
+    unsigned *domain;           /* eligible groups (student masks)   */
+    int       domainSize;
+    int       domainCap;
+} Project;
+
+static char    skillNames[MAX_SKILLS][NAME_LEN];
+static int     numSkills = 0;
+static Student students[MAX_STUDENTS];
+static int     numStudents = 0;
+static Project projects[MAX_PROJECTS];
+static int     numProjects = 0;
+
+static int      assigned[MAX_PROJECTS];
+static unsigned chosen[MAX_PROJECTS];
+static long     nodesExplored = 0, backtracks = 0;
+
+/* ---------------- input helpers ---------------- */
+
+static void readWord(char *buf)
+{
+    if (scanf("%49s", buf) != 1) {
+        printf("\nInput ended unexpectedly.\n");
+        exit(1);
+    }
+}
+
+static int readInt(const char *prompt, int lo, int hi)
+{
+    int v;
+    for (;;) {
+        printf("%s", prompt);
+        if (scanf("%d", &v) != 1) {
+            int c;
+            if (feof(stdin)) { printf("\nInput ended unexpectedly.\n"); exit(1); }
+            while ((c = getchar()) != '\n' && c != EOF) {}   /* discard junk */
+            printf("  Please enter a number.\n");
+            continue;
+        }
+        if (v < lo || v > hi) {
+            printf("  Value must be between %d and %d.\n", lo, hi);
+            continue;
+        }
+        return v;
+    }
+}
+
+static int equalsIgnoreCase(const char *a, const char *b)
+{
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+        a++; b++;
+    }
+    return *a == *b;
+}
+
+static int findSkill(const char *name)
+{
+    for (int i = 0; i < numSkills; i++)
+        if (equalsIgnoreCase(skillNames[i], name)) return i;
+    return -1;
+}
+
+/* Read 'count' skill names, re-asking on unknown names. Returns bitmask. */
+static unsigned readSkillMask(int count)
+{
+    unsigned mask = 0;
+    char buf[NAME_LEN];
+    for (int i = 0; i < count; i++) {
+        for (;;) {
+            printf("    skill %d/%d: ", i + 1, count);
+            readWord(buf);
+            int id = findSkill(buf);
+            if (id >= 0) { mask |= 1u << id; break; }
+            printf("    Unknown skill '%s'. Known skills: ", buf);
+            for (int s = 0; s < numSkills; s++)
+                printf("%s%s", skillNames[s], s + 1 < numSkills ? ", " : "\n");
+        }
+    }
+    return mask;
+}
+
+static void readInput(void)
+{
+    char buf[NAME_LEN];
+
+    printf("=========== CSP PROJECT ALLOCATION ===========\n\n");
+
+    /* Skills */
+    numSkills = readInt("Number of different skills (1-32): ", 1, MAX_SKILLS);
+    for (int i = 0; i < numSkills; i++) {
+        for (;;) {
+            printf("  Skill %d name: ", i + 1);
+            readWord(buf);
+            if (findSkill(buf) >= 0) { printf("  Duplicate skill, try again.\n"); continue; }
+            strcpy(skillNames[i], buf);
+            break;
+        }
+        /* findSkill only scans entries < numSkills, so register progressively */
+    }
+
+    /* Students */
+    printf("\n");
+    numStudents = readInt("Number of students (1-30): ", 1, MAX_STUDENTS);
+    for (int i = 0; i < numStudents; i++) {
+        printf("Student %d name: ", i + 1);
+        readWord(students[i].name);
+        int k = readInt("  How many skills does this student have? ", 0, numSkills);
+        students[i].skills = readSkillMask(k);
+    }
+
+    /* Projects */
+    printf("\n");
+    numProjects = readInt("Number of projects (1-15): ", 1, MAX_PROJECTS);
+    for (int p = 0; p < numProjects; p++) {
+        printf("Project %d name: ", p + 1);
+        readWord(projects[p].name);
+        projects[p].teamSize = readInt("  Team size (students needed): ", 1, numStudents);
+        int k = readInt("  How many skills are required? ", 0, numSkills);
+        projects[p].required = readSkillMask(k);
+        projects[p].domain = NULL;
+        projects[p].domainSize = projects[p].domainCap = 0;
+    }
+    printf("\n");
+}
+
+/* ---------------- CSP: domains ---------------- */
+
+static int popcount(unsigned x)
+{
+    int c = 0;
+    while (x) { c += x & 1u; x >>= 1; }
+    return c;
+}
+
+static unsigned skillsOfGroup(unsigned group)
+{
+    unsigned s = 0;
+    for (int i = 0; i < numStudents; i++)
+        if (group & (1u << i)) s |= students[i].skills;
+    return s;
+}
+
+static void addToDomain(Project *pr, unsigned group)
+{
+    if (pr->domainSize == pr->domainCap) {
+        pr->domainCap = pr->domainCap ? pr->domainCap * 2 : 64;
+        pr->domain = (unsigned *)realloc(pr->domain, pr->domainCap * sizeof(unsigned));
+        if (!pr->domain) { printf("Out of memory.\n"); exit(1); }
+    }
+    pr->domain[pr->domainSize++] = group;
+}
+
+/* Generate every group of exactly teamSize students (combinations) and keep
+ * the ones whose combined skills cover the project's requirements. */
+static void genGroups(Project *pr, int start, int picked, unsigned mask, unsigned sk)
+{
+    if (picked == pr->teamSize) {
+        if ((sk & pr->required) == pr->required) addToDomain(pr, mask);
+        return;
+    }
+    for (int i = start; i < numStudents; i++) {
+        if (numStudents - i < pr->teamSize - picked) break;   /* not enough left */
+        genGroups(pr, i + 1, picked + 1, mask | (1u << i), sk | students[i].skills);
+    }
+}
+
+static void buildDomains(void)
+{
+    for (int p = 0; p < numProjects; p++)
+        genGroups(&projects[p], 0, 0, 0u, 0u);
+}
+
+/* ---------------- CSP: solver ---------------- */
+
+static int legalCount(int p, unsigned used)
+{
+    int n = 0;
+    for (int i = 0; i < projects[p].domainSize; i++)
+        if ((projects[p].domain[i] & used) == 0) n++;
+    return n;
+}
+
+static int solve(int doneCount, unsigned used)
+{
+    nodesExplored++;
+    if (doneCount == numProjects) return 1;
+
+    int best = -1, bestCount = 1 << 30;           /* MRV */
+    for (int p = 0; p < numProjects; p++) {
+        if (assigned[p]) continue;
+        int c = legalCount(p, used);
+        if (c < bestCount) { bestCount = c; best = p; }
+    }
+    if (bestCount == 0) { backtracks++; return 0; }
+
+    for (int i = 0; i < projects[best].domainSize; i++) {
+        unsigned g = projects[best].domain[i];
+        if (g & used) continue;                    /* no student reuse */
+        unsigned newUsed = used | g;
+
+        int ok = 1;                                /* forward checking */
+        for (int q = 0; q < numProjects && ok; q++) {
+            if (assigned[q] || q == best) continue;
+            if (legalCount(q, newUsed) == 0) ok = 0;
+        }
+        if (!ok) continue;
+
+        assigned[best] = 1;
+        chosen[best] = g;
+        if (solve(doneCount + 1, newUsed)) return 1;
+        assigned[best] = 0;
+        backtracks++;
+    }
+    return 0;
+}
+
+/* ---------------- output ---------------- */
+
+static void printSkills(unsigned mask)
+{
+    int first = 1;
+    for (int s = 0; s < numSkills; s++)
+        if (mask & (1u << s)) {
+            printf("%s%s", first ? "" : ", ", skillNames[s]);
+            first = 0;
+        }
+    if (first) printf("-");
+}
+
+static void printProblem(void)
+{
+    printf("==================== PROBLEM ====================\n");
+    printf("Students (%d):\n", numStudents);
+    for (int i = 0; i < numStudents; i++) {
+        printf("  S%-2d %-12s : ", i + 1, students[i].name);
+        printSkills(students[i].skills);
+        printf("\n");
+    }
+    printf("\nProjects (%d) [Variables]:\n", numProjects);
+    for (int p = 0; p < numProjects; p++) {
+        printf("  P%-2d %-16s team size %d, requires: ", p + 1,
+               projects[p].name, projects[p].teamSize);
+        printSkills(projects[p].required);
+        printf("\n       domain size (eligible groups) = %d\n", projects[p].domainSize);
+    }
+    printf("\n");
+}
+
+static int verify(void)
+{
+    unsigned seen = 0;
+    for (int p = 0; p < numProjects; p++) {
+        if (!assigned[p]) return 0;
+        if (popcount(chosen[p]) != projects[p].teamSize) return 0;
+        if ((skillsOfGroup(chosen[p]) & projects[p].required) != projects[p].required) return 0;
+        if (seen & chosen[p]) return 0;
+        seen |= chosen[p];
+    }
+    return 1;
+}
+
+static void printSolution(void)
+{
+    printf("================== ALLOCATION ===================\n");
+    unsigned usedAll = 0;
+    for (int p = 0; p < numProjects; p++) {
+        printf("Project P%d: %s\n", p + 1, projects[p].name);
+        printf("  Required skills : ");
+        printSkills(projects[p].required);
+        printf("\n  Team            : ");
+        int first = 1;
+        for (int i = 0; i < numStudents; i++)
+            if (chosen[p] & (1u << i)) {
+                printf("%s%s", first ? "" : ", ", students[i].name);
+                first = 0;
+            }
+        printf("\n  Team skills     : ");
+        printSkills(skillsOfGroup(chosen[p]));
+        printf("\n\n");
+        usedAll |= chosen[p];
+    }
+    printf("Unassigned students: ");
+    int any = 0;
+    for (int i = 0; i < numStudents; i++)
+        if (!(usedAll & (1u << i))) {
+            printf("%s%s", any ? ", " : "", students[i].name);
+            any = 1;
+        }
+    if (!any) printf("none");
+    printf("\n\n");
+}
+
+int main(void)
+{
+    readInput();
+
+    int totalNeeded = 0;
+    for (int p = 0; p < numProjects; p++) totalNeeded += projects[p].teamSize;
+
+    buildDomains();
+    printProblem();
+
+    if (totalNeeded > numStudents) {
+        printf("No valid allocation: projects need %d students in total, "
+               "but only %d students exist.\n", totalNeeded, numStudents);
+        return 1;
+    }
+    for (int p = 0; p < numProjects; p++)
+        if (projects[p].domainSize == 0) {
+            printf("No valid allocation: no group of %d students can cover the "
+                   "skills required by project '%s'.\n",
+                   projects[p].teamSize, projects[p].name);
+            return 1;
+        }
+
+    if (solve(0, 0u)) {
+        printSolution();
+        printf("Verification : %s\n",
+               verify() ? "PASSED (all skills covered, no student reused)" : "FAILED");
+        printf("Search stats : %ld nodes explored, %ld backtracks\n",
+               nodesExplored, backtracks);
+    } else {
+        printf("No valid allocation exists for the given constraints.\n");
+    }
+
+    for (int p = 0; p < numProjects; p++) free(projects[p].domain);
+    return 0;
+}
