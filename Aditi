@@ -1,0 +1,524 @@
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <math.h>
+
+#define N 9
+#define ANTS 20
+#define ITERATIONS 100
+
+// Names of tourist locations
+char *locations[N] = {
+    "Hotel",
+    "Museum",
+    "Park",
+    "Zoo",
+    "Beach",
+    "Temple",
+    "Fort",
+    "Garden",
+    "Mall"
+};
+
+// Distance matrix
+int distance[N][N] = {
+    {0, 10, 15, 20, 25, 18, 30, 22, 12},
+    {10, 0, 12, 18, 20, 15, 25, 16, 14},
+    {15, 12, 0, 10, 18, 22, 20, 12, 17},
+    {20, 18, 10, 0, 15, 25, 18, 14, 20},
+    {25, 20, 18, 15, 0, 12, 22, 16, 10},
+    {18, 15, 22, 25, 12, 0, 14, 20, 16},
+    {30, 25, 20, 18, 22, 14, 0, 15, 24},
+    {22, 16, 12, 14, 16, 20, 15, 0, 13},
+    {12, 14, 17, 20, 10, 16, 24, 13, 0}
+};
+
+// Pheromone matrix
+double pheromone[N][N];
+
+// ACO parameters
+double alpha = 1.0;
+double beta = 2.0;
+double evaporation = 0.5;
+double Q = 100.0;
+
+// Calculate distance of a complete route
+int calculateDistance(int tour[]) {
+    int total = 0;
+
+    for (int i = 0; i < N; i++) {
+        total += distance[tour[i]][tour[i + 1]];
+    }
+
+    return total;
+}
+
+// Select next location using probability
+int selectNext(int current, int visited[]) {
+
+    double probability[N] = {0};
+    double total = 0;
+
+    // Calculate attractiveness of unvisited locations
+    for (int j = 1; j < N; j++) {
+
+        if (!visited[j]) {
+
+            double heuristic = 1.0 / distance[current][j];
+
+            probability[j] =
+                pow(pheromone[current][j], alpha) *
+                pow(heuristic, beta);
+
+            total += probability[j];
+        }
+    }
+
+    // Generate random number
+    double randomValue = ((double)rand() / RAND_MAX) * total;
+
+    double cumulative = 0;
+
+    // Select location using roulette wheel selection
+    for (int j = 1; j < N; j++) {
+
+        if (!visited[j]) {
+
+            cumulative += probability[j];
+
+            if (randomValue <= cumulative) {
+                return j;
+            }
+        }
+    }
+
+    // Fallback selection
+    for (int j = 1; j < N; j++) {
+        if (!visited[j])
+            return j;
+    }
+
+    return 0;
+}
+
+int main() {
+
+    srand(time(NULL));
+
+    // Initialize pheromone values
+    for (int i = 0; i < N; i++) {
+        for (int j = 0; j < N; j++) {
+            pheromone[i][j] = 1.0;
+        }
+    }
+
+    int bestTour[N + 1];
+    int bestDistance = 999999;
+
+    // Repeat ACO for multiple iterations
+    for (int iteration = 0; iteration < ITERATIONS; iteration++) {
+
+        int tours[ANTS][N + 1];
+        int tourDistances[ANTS];
+
+        // Each ant creates a route
+        for (int ant = 0; ant < ANTS; ant++) {
+
+            int visited[N] = {0};
+
+            int current = 0;
+            tours[ant][0] = 0;
+            visited[0] = 1;
+
+            // Visit all 8 tourist attractions
+            for (int step = 1; step < N; step++) {
+
+                int next = selectNext(current, visited);
+
+                tours[ant][step] = next;
+                visited[next] = 1;
+                current = next;
+            }
+
+            // Return to hotel
+            tours[ant][N] = 0;
+
+            // Calculate total route distance
+            tourDistances[ant] =
+                calculateDistance(tours[ant]);
+
+            // Store best route found
+            if (tourDistances[ant] < bestDistance) {
+
+                bestDistance = tourDistances[ant];
+
+                for (int k = 0; k <= N; k++) {
+                    bestTour[k] = tours[ant][k];
+                }
+            }
+        }
+
+        // Pheromone evaporation
+        for (int i = 0; i < N; i++) {
+            for (int j = 0; j < N; j++) {
+
+                pheromone[i][j] *= (1.0 - evaporation);
+            }
+        }
+
+        // Pheromone deposition
+        for (int ant = 0; ant < ANTS; ant++) {
+
+            double deposit = Q / tourDistances[ant];
+
+            for (int k = 0; k < N; k++) {
+
+                int from = tours[ant][k];
+                int to = tours[ant][k + 1];
+
+                pheromone[from][to] += deposit;
+                pheromone[to][from] += deposit;
+            }
+        }
+    }
+
+    // Display optimized tourist itinerary
+    printf("\n===== OPTIMIZED TOURIST ITINERARY =====\n");
+
+    for (int i = 0; i <= N; i++) {
+
+        printf("%s", locations[bestTour[i]]);
+
+        if (i < N)
+            printf(" -> ");
+    }
+
+    printf("\n\nTotal Travelling Distance = %d km\n",
+           bestDistance);
+
+    return 0;
+}
+
+
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <math.h>
+
+#define N 9
+#define ANTS 20
+#define ITERATIONS 100
+
+// Tourist location names
+char *locations[N] = {
+    "Hotel", "Museum", "Park", "Zoo",
+    "Beach", "Temple", "Fort", "Garden", "Mall"
+};
+
+// Distance matrix (in km)
+int distance[N][N] = {
+    {0,10,15,20,25,18,30,22,12},
+    {10,0,12,18,20,15,25,16,14},
+    {15,12,0,10,18,22,20,12,17},
+    {20,18,10,0,15,25,18,14,20},
+    {25,20,18,15,0,12,22,16,10},
+    {18,15,22,25,12,0,14,20,16},
+    {30,25,20,18,22,14,0,15,24},
+    {22,16,12,14,16,20,15,0,13},
+    {12,14,17,20,10,16,24,13,0}
+};
+
+// Pheromone matrix
+double pheromone[N][N];
+
+// ACO parameters
+double alpha = 1.0;
+double beta = 2.0;
+double evaporation = 0.5;
+double Q = 100.0;
+
+// Best route variables
+int bestTour[N + 1];
+int bestDistance = 999999;
+int optimized = 0;
+
+// Function to calculate total route distance
+int calculateDistance(int tour[]) {
+    int total = 0;
+
+    for (int i = 0; i < N; i++) {
+        total += distance[tour[i]][tour[i + 1]];
+    }
+
+    return total;
+}
+
+// Function to select next location using probability
+int selectNext(int current, int visited[]) {
+
+    double probability[N] = {0};
+    double total = 0;
+
+    for (int j = 1; j < N; j++) {
+
+        if (!visited[j]) {
+
+            double heuristic = 1.0 / distance[current][j];
+
+            probability[j] =
+                pow(pheromone[current][j], alpha) *
+                pow(heuristic, beta);
+
+            total += probability[j];
+        }
+    }
+
+    double randomValue =
+        ((double)rand() / RAND_MAX) * total;
+
+    double cumulative = 0;
+
+    for (int j = 1; j < N; j++) {
+
+        if (!visited[j]) {
+
+            cumulative += probability[j];
+
+            if (randomValue <= cumulative) {
+                return j;
+            }
+        }
+    }
+
+    // Fallback selection
+    for (int j = 1; j < N; j++) {
+        if (!visited[j]) {
+            return j;
+        }
+    }
+
+    return 0;
+}
+
+// Function to display tourist locations
+void displayLocations() {
+
+    printf("\n--------- TOURIST LOCATIONS ---------\n");
+
+    for (int i = 0; i < N; i++) {
+        printf("%d. %s\n", i, locations[i]);
+    }
+}
+
+// Function to display distance matrix
+void displayMatrix() {
+
+    printf("\n--------- DISTANCE MATRIX (KM) ---------\n\n");
+
+    printf("%-10s", "");
+
+    for (int i = 0; i < N; i++) {
+        printf("%-9d", i);
+    }
+
+    printf("\n");
+
+    for (int i = 0; i < N; i++) {
+
+        printf("%-10s", locations[i]);
+
+        for (int j = 0; j < N; j++) {
+            printf("%-9d", distance[i][j]);
+        }
+
+        printf("\n");
+    }
+}
+
+// Function to perform Ant Colony Optimization
+void runACO() {
+
+    bestDistance = 999999;
+    optimized = 0;
+
+    // Initialize pheromone values
+    for (int i = 0; i < N; i++) {
+        for (int j = 0; j < N; j++) {
+            pheromone[i][j] = 1.0;
+        }
+    }
+
+    // Repeat for given iterations
+    for (int iteration = 0;
+         iteration < ITERATIONS; iteration++) {
+
+        int tours[ANTS][N + 1];
+        int tourDistances[ANTS];
+
+        // Each ant creates a route
+        for (int ant = 0; ant < ANTS; ant++) {
+
+            int visited[N] = {0};
+
+            int current = 0;
+
+            tours[ant][0] = 0;
+            visited[0] = 1;
+
+            // Visit all tourist attractions
+            for (int step = 1; step < N; step++) {
+
+                int next = selectNext(current, visited);
+
+                tours[ant][step] = next;
+
+                visited[next] = 1;
+
+                current = next;
+            }
+
+            // Return to hotel
+            tours[ant][N] = 0;
+
+            // Calculate route distance
+            tourDistances[ant] =
+                calculateDistance(tours[ant]);
+
+            // Update shortest route
+            if (tourDistances[ant] < bestDistance) {
+
+                bestDistance = tourDistances[ant];
+
+                for (int k = 0; k <= N; k++) {
+                    bestTour[k] = tours[ant][k];
+                }
+            }
+        }
+
+        // Pheromone evaporation
+        for (int i = 0; i < N; i++) {
+            for (int j = 0; j < N; j++) {
+
+                pheromone[i][j] *= (1.0 - evaporation);
+            }
+        }
+
+        // Pheromone deposition
+        for (int ant = 0; ant < ANTS; ant++) {
+
+            double deposit = Q / tourDistances[ant];
+
+            for (int k = 0; k < N; k++) {
+
+                int from = tours[ant][k];
+                int to = tours[ant][k + 1];
+
+                pheromone[from][to] += deposit;
+                pheromone[to][from] += deposit;
+            }
+        }
+    }
+
+    optimized = 1;
+
+    printf("\nACO Optimization Completed Successfully!\n");
+}
+
+// Function to display optimized tourist route
+void displayRoute() {
+
+    if (!optimized) {
+        printf("\nPlease run ACO first using Option 3.\n");
+        return;
+    }
+
+    printf("\n--------- OPTIMIZED TOURIST ITINERARY ---------\n\n");
+
+    for (int i = 0; i <= N; i++) {
+
+        printf("%s", locations[bestTour[i]]);
+
+        if (i < N) {
+            printf(" -> ");
+        }
+    }
+
+    printf("\n");
+}
+
+// Function to display total distance
+void displayTotalDistance() {
+
+    if (!optimized) {
+        printf("\nPlease run ACO first using Option 3.\n");
+        return;
+    }
+
+    printf("\nTotal Travelling Distance: %d km\n", bestDistance);
+}
+
+// Main function
+int main() {
+
+    int choice;
+
+    srand(time(NULL));
+
+    do {
+
+        printf("\n============================================\n");
+        printf("      TOURIST ROUTE RECOMMENDATION SYSTEM\n");
+        printf("       ANT COLONY OPTIMIZATION (ACO)\n");
+        printf("============================================\n");
+
+        printf("1. Display Tourist Locations\n");
+        printf("2. Display Distance Matrix\n");
+        printf("3. Run ACO Optimization\n");
+        printf("4. Display Optimized Tourist Route\n");
+        printf("5. Display Total Travelling Distance\n");
+        printf("6. Exit\n");
+
+        printf("\nEnter your choice: ");
+
+        if (scanf("%d", &choice) != 1) {
+            printf("\nInvalid input! Please enter a number.\n");
+            while (getchar() != '\n');
+            continue;
+        }
+
+        switch (choice) {
+
+            case 1:
+                displayLocations();
+                break;
+
+            case 2:
+                displayMatrix();
+                break;
+
+            case 3:
+                runACO();
+                break;
+
+            case 4:
+                displayRoute();
+                break;
+
+            case 5:
+                displayTotalDistance();
+                break;
+
+            case 6:
+                printf("\nThank you for using the system!\n");
+                break;
+
+            default:
+                printf("\nInvalid choice! Please try again.\n");
+        }
+
+    } while (choice != 6);
+
+    return 0;
+}
