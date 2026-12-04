@@ -1,3 +1,205 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+typedef struct {
+    char name[50];
+    unsigned mask;
+    int size, n;
+    unsigned *dom;
+} E;
+
+E S[30], P[15];
+char sk[32][50];
+int ns, nst, np, done[15];
+unsigned pick[15];
+
+void word(char *b) {
+    if (scanf("%49s", b) != 1)
+        exit(1);
+}
+
+int num(const char *q, int lo, int hi) {
+    int v;
+    for (;;) {
+        printf("%s", q);
+        if (scanf("%d", &v) == 1 && v >= lo && v <= hi)
+            return v;
+        if (feof(stdin))
+            exit(1);
+        printf("  Enter a number from %d to %d.\n", lo, hi);
+        for (int c; (c = getchar()) != '\n' && c != EOF;)
+            ;
+    }
+}
+
+int find(const char *s) {
+    for (int i = 0; i < ns; i++)
+        if (!strcasecmp(sk[i], s))
+            return i;
+    return -1;
+}
+
+unsigned skills(int k) {
+    unsigned m = 0;
+    char b[50];
+    for (int i = 0; i < k; i++)
+        for (;;) {
+            printf("    skill %d/%d: ", i + 1, k);
+            word(b);
+            int id = find(b);
+            if (id >= 0) {
+                m |= 1u << id;
+                break;
+            }
+            printf("    Unknown skill. Known: ");
+            for (int s = 0; s < ns; s++)
+                printf("%s ", sk[s]);
+            puts("");
+        }
+    return m;
+}
+
+void gen(E *p, int start, int cnt, unsigned m, unsigned have) {
+    if (cnt == p->size) {
+        if ((have & p->mask) != p->mask)
+            return;
+        if ((p->n & (p->n - 1)) == 0)
+            p->dom = realloc(p->dom, (p->n ? 2 * p->n : 1) * sizeof(unsigned));
+        p->dom[p->n++] = m;
+        return;
+    }
+    for (int i = start; i + p->size - cnt <= nst; i++)
+        gen(p, i + 1, cnt + 1, m | (1u << i), have | S[i].mask);
+}
+
+int legal(int p, unsigned used) {
+    int c = 0;
+    for (int i = 0; i < P[p].n; i++)
+        c += !(P[p].dom[i] & used);
+    return c;
+}
+
+int solve(int k, unsigned used) {
+    if (k == np)
+        return 1;
+
+    int b = -1, bc = 1 << 30;
+    for (int p = 0; p < np; p++) {
+        if (!done[p]) {
+            int c = legal(p, used);
+            if (c < bc) {
+                bc = c;
+                b = p;
+            }
+        }
+    }
+
+    for (int i = 0; i < P[b].n; i++) {
+        unsigned g = P[b].dom[i];
+        if (g & used)
+            continue;
+        int ok = 1;
+        for (int q = 0; q < np && ok; q++)
+            if (!done[q] && q != b)
+                ok = legal(q, used | g) > 0;
+        if (!ok)
+            continue;
+        done[b] = 1;
+        pick[b] = g;
+        if (solve(k + 1, used | g))
+            return 1;
+        done[b] = 0;
+    }
+
+    return 0;
+}
+
+void show(unsigned m) {
+    int f = 1;
+    for (int s = 0; s < ns; s++) {
+        if ((m >> s) & 1) {
+            printf(f ? "%s" : ", %s", sk[s]);
+            f = 0;
+        }
+    }
+}
+
+int main(void) {
+    ns = num("Number of skills (1-32): ", 1, 32);
+    for (int i = 0; i < ns; i++) {
+        char b[50];
+        for (;;) {
+            printf("  Skill %d name: ", i + 1);
+            word(b);
+            if (find(b) < 0)
+                break;
+            puts("  Duplicate skill, try again.");
+        }
+        strcpy(sk[i], b);
+    }
+
+    nst = num("Number of students (1-30): ", 1, 30);
+    for (int i = 0; i < nst; i++) {
+        printf("Student %d name: ", i + 1);
+        word(S[i].name);
+        S[i].mask = skills(num("  How many skills? ", 0, ns));
+    }
+
+    np = num("Number of projects (1-15): ", 1, 15);
+    int need = 0;
+    for (int p = 0; p < np; p++) {
+        printf("Project %d name: ", p + 1);
+        word(P[p].name);
+        need += P[p].size = num("  Team size: ", 1, nst);
+        P[p].mask = skills(num("  How many skills required? ", 0, ns));
+    }
+    if (need > nst) {
+        printf("No valid allocation: need %d students, only %d exist.\n", need, nst);
+        return 1;
+    }
+
+    puts("\nDomains (eligible groups per project):");
+    for (int p = 0; p < np; p++) {
+        gen(&P[p], 0, 0, 0, 0);
+        printf("  %s: %d\n", P[p].name, P[p].n);
+        if (!P[p].n) {
+            printf("No valid allocation: no group can cover '%s'.\n", P[p].name);
+            return 1;
+        }
+    }
+    if (!solve(0, 0)) {
+        puts("No valid allocation exists.");
+        return 1;
+    }
+
+    unsigned used = 0;
+    int ok = 1;
+    puts("\n===== ALLOCATION =====");
+    for (int p = 0; p < np; p++) {
+        unsigned t = 0;
+        printf("%s: ", P[p].name);
+        for (int i = 0; i < nst; i++) {
+            if ((pick[p] >> i) & 1) {
+                printf("%s ", S[i].name);
+                t |= S[i].mask;
+            }
+        }
+        ok &= (t & P[p].mask) == P[p].mask && !(used & pick[p]);
+        used |= pick[p];
+        printf("| skills: ");
+        show(t);
+        puts("");
+    }
+
+    printf("Unassigned: ");
+    for (int i = 0; i < nst; i++)
+        if (!((used >> i) & 1))
+            printf("%s ", S[i].name);
+    printf("\nVerification: %s\n", ok ? "PASSED" : "FAILED");
+    return 0;
+}
 /*
  * CSP-based Student Project Allocation
  * ------------------------------------
